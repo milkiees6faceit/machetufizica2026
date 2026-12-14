@@ -1,0 +1,156 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Machet 3D motor în 4 timpi</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="Machet 3D interactiv al unui motor termic în patru timpi, cu comutare între Otto și Diesel. Se rotește cu degetul sau mouse-ul și arată pistonul, biela, arborele cotit, supapele, bujia și injectorul.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap">
+<style>
+/* layout: scenă 3D sus/stânga, panou de comandă și explicații lângă ea */
+:root{--bg:#eef1ee;--panel:#fbfcfa;--fg:#16251f;--mut:#566760;--line:#cdd6d0;--acc:#b64a17;--on:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111b17;--panel:#1a2823;--fg:#eef3ef;--mut:#a6bab0;--line:#31463d;--acc:#f28a4d;--on:#16251f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#111b17;--panel:#1a2823;--fg:#eef3ef;--mut:#a6bab0;--line:#31463d;--acc:#f28a4d;--on:#16251f;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:Inter,system-ui,sans-serif;font-size:16px;line-height:1.5}
+main{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:20px;max-width:1100px;margin:auto}
+h1,h2{font-family:"Space Grotesk",system-ui,sans-serif;margin:0;line-height:1.2}
+h1{font-size:1.7rem;margin-bottom:14px}h2{font-size:1.25rem;color:var(--acc)}
+.wrap{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px}
+@media(max-width:760px){.wrap{grid-template-columns:minmax(0,1fr)}}
+#view{height:520px;border:1px solid var(--line);border-radius:8px;background:var(--panel);touch-action:none;cursor:grab;overflow:hidden}
+.side{display:flex;flex-direction:column;gap:14px;min-width:0}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+button{font:600 .92rem Inter,system-ui,sans-serif;padding:8px 14px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--fg);cursor:pointer}
+button[aria-pressed="true"]{background:var(--acc);border-color:var(--acc);color:var(--on)}
+label{display:flex;flex-direction:column;font-size:.85rem;color:var(--mut)}
+input{accent-color:var(--acc);width:100%}
+p{margin:0}.legend{font-size:.88rem;color:var(--mut)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+</style>
+<main>
+<h1>Motorul termic în patru timpi</h1>
+<div class="wrap">
+<div id="view" role="img" aria-label="Model 3D secționat al unui cilindru de motor"></div>
+<div class="side">
+<div class="row"><button id="bOtto" aria-pressed="true">Otto (benzină)</button><button id="bDiesel" aria-pressed="false">Diesel (motorină)</button></div>
+<div class="row" id="strokes"><button>1. Admisie</button><button>2. Compresie</button><button>3. Detentă</button><button>4. Evacuare</button></div>
+<div aria-live="polite"><h2 id="name"></h2><p id="desc"></p></div>
+<div class="row"><button id="play">Pauză</button></div>
+<label>Viteza<input id="speed" type="range" min="20" max="600" value="120"></label>
+<label>Unghiul arborelui cotit: <span id="deg"></span><input id="ang" type="range" min="0" max="719" value="0"></label>
+<div class="legend">
+<p><i style="background:#9aa7a2"></i>piston &nbsp;<i style="background:#d9822b"></i>bielă &nbsp;<i style="background:#4a6b8a"></i>arbore cotit</p>
+<p><i style="background:#3b8ed0"></i>supapă de admisie &nbsp;<i style="background:#c0392b"></i>supapă de evacuare</p>
+<p id="ign"></p>
+<p>Trageți pentru a roti, folosiți rotița sau două degete pentru zoom.</p>
+</div>
+</div>
+</div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+var $=function(i){return document.getElementById(i)},view=$('view');
+var renderer;
+try{if(!window.THREE)throw 0;renderer=new THREE.WebGLRenderer({antialias:true,alpha:true})}
+catch(e){view.innerHTML='<p style="padding:16px">Modelul 3D nu se poate afișa în acest browser (WebGL sau biblioteca grafică lipsește). Încercați alt browser.</p>';return}
+renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));view.appendChild(renderer.domElement);
+var scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(36,1,.1,100),model=new THREE.Group(),root=new THREE.Group();
+model.position.y=-1.8;root.add(model);scene.add(root);
+scene.add(new THREE.HemisphereLight(0xffffff,0x445550,.85));
+var sun=new THREE.DirectionalLight(0xffffff,.7);sun.position.set(3,5,6);scene.add(sun);
+function mat(c,o){return new THREE.MeshStandardMaterial(Object.assign({color:c,metalness:.35,roughness:.5},o||{}))}
+function add(g,m,x,y,z,p){var s=new THREE.Mesh(g,m);s.position.set(x||0,y||0,z||0);(p||model).add(s);return s}
+function cyl(r,h,seg){return new THREE.CylinderGeometry(r,r,h,seg||40)}
+var R=.7,L=2.2,CR=.85,head=new THREE.Group();model.add(head);
+/* cilindru secționat: jumătatea din față lipsește */
+var shellM=mat(0x8796a0,{side:THREE.DoubleSide,transparent:true,opacity:.55});
+var shell=add(new THREE.CylinderGeometry(CR+.04,CR+.04,1,48,1,true,Math.PI/2,Math.PI),shellM);
+/* chiulasă, supape, bujie / injector */
+add(new THREE.BoxGeometry(2.1,.3,1),mat(0x6d7a75),0,.15,-.5,head);
+function valve(x,c){var v=new THREE.Group();add(cyl(.27,.08),mat(c),0,0,0,v);add(cyl(.06,.9,12),mat(c),0,.45,0,v);v.position.set(x,0,.05);head.add(v);return v}
+var vin=valve(-.48,0x3b8ed0),vex=valve(.48,0xc0392b);
+var plug=add(cyl(.1,.8,16),mat(0xf2f2ee),0,.3,.05,head);
+var tip=add(new THREE.SphereGeometry(.08,12,12),mat(0x333333),0,-.08,.05,head);
+var spark=add(new THREE.OctahedronGeometry(.24),new THREE.MeshBasicMaterial({color:0xffe45c}),0,-.14,.1,head);
+var spray=new THREE.Group();head.add(spray);
+for(var i=0;i<60;i++){var a=Math.random()*6.283,d=Math.random();add(new THREE.SphereGeometry(.022,6,6),new THREE.MeshBasicMaterial({color:0xe8b23a}),Math.cos(a)*d*.55,-.08-d*.22,Math.abs(Math.sin(a))*d*.4,spray)}
+/* piston, bielă, arbore */
+var piston=new THREE.Group();model.add(piston);
+add(cyl(CR-.03,.6),mat(0x9aa7a2),0,.05,0,piston);
+[.25,.13].forEach(function(y){var t=add(new THREE.TorusGeometry(CR-.02,.022,8,48),mat(0x2d3532),0,y,0,piston);t.rotation.x=Math.PI/2});
+var pin=add(cyl(.13,.5,20),mat(0x2d3532),0,0,.6,piston);pin.rotation.x=Math.PI/2;
+var rod=add(cyl(.12,L,16),mat(0xd9822b),0,0,.85);
+var crank=new THREE.Group();model.add(crank);
+var main=add(cyl(.2,1.8,24),mat(0x4a6b8a),0,0,.2,crank);main.rotation.x=Math.PI/2;
+add(new THREE.BoxGeometry(.36,R+.3,.2),mat(0x4a6b8a),0,R/2,.6,crank);
+var cp=add(cyl(.17,.5,24),mat(0x4a6b8a),0,R,.82,crank);cp.rotation.x=Math.PI/2;
+add(new THREE.CylinderGeometry(.75,.75,.2,40,1,false,-Math.PI/2,Math.PI),mat(0x4a6b8a),0,0,.6,crank).rotation.x=Math.PI/2;
+/* gazul din cilindru și particulele */
+var gasM=new THREE.MeshBasicMaterial({color:0x5bb8e8,transparent:true,opacity:.25,depthWrite:false});
+var gas=add(cyl(CR-.06,1),gasM);
+var pm=new THREE.PointsMaterial({color:0x5bb8e8,size:.07}),pos=new Float32Array(600),seed=[];
+for(i=0;i<200;i++)seed.push([Math.random()*6.283,Math.sqrt(Math.random())*(CR-.12),Math.random(),Math.random()*2-1]);
+var pg=new THREE.BufferGeometry();pg.setAttribute('position',new THREE.BufferAttribute(pos,3));
+var pts=new THREE.Points(pg,pm);pts.frustumCulled=false;model.add(pts);
+
+var diesel=false,theta=0,playing=!matchMedia('(prefers-reduced-motion: reduce)').matches,time=0,shown=-1;
+var names=['1. Admisie','2. Compresie','3. Ardere și detentă','4. Evacuare'];
+var text={otto:['Supapa de admisie este deschisă. Pistonul coboară și aspiră amestecul de aer și benzină.','Ambele supape sunt închise. Pistonul urcă și comprimă amestecul (circa 10:1).','Bujia dă scânteia. Gazele arse se dilată și împing pistonul în jos. Este singurul timp care produce lucru mecanic.','Supapa de evacuare se deschide. Pistonul urcă și elimină gazele: CO₂, CO, hidrocarburi, NOx.'],
+diesel:['Supapa de admisie este deschisă. Pistonul coboară și aspiră numai aer.','Ambele supape sunt închise. Aerul este comprimat puternic (circa 18:1) și se încălzește mult.','Injectorul pulverizează motorina, care se autoaprinde. Gazele împing pistonul în jos.','Supapa de evacuare se deschide. Ies gaze cu CO₂, NOx și particule de funingine.']};
+function pinY(t){var a=t*Math.PI/180;return R*Math.cos(a)+Math.sqrt(L*L-Math.pow(R*Math.sin(a),2))}
+function update(){
+ var a=theta*Math.PI/180,y=pinY(theta),s=Math.floor(theta/180)%4,top=diesel?3.42:3.6;
+ piston.position.y=y;crank.rotation.z=-a;
+ var x=R*Math.sin(a),cy=R*Math.cos(a);
+ rod.position.set(x/2,(cy+y)/2,.85);rod.rotation.z=Math.atan2(x,y-cy);
+ head.position.y=top;shell.scale.y=top-1.2;shell.position.y=(top+1.2)/2;
+ var lift=Math.sin((theta%180)*Math.PI/180)*.24;
+ vin.position.y=s===0?-lift:0;vex.position.y=s===3?-lift:0;
+ var crown=y+.35,h=Math.max(top-crown,.03);
+ gas.scale.y=h;gas.position.y=crown+h/2;
+ var col=new THREE.Color(),op=.2,p=(theta%180)/180;
+ if(s===0)col.set(diesel?0x7fd0f0:0x4fb39a);
+ else if(s===1){col.set(diesel?0x7fd0f0:0x4fb39a).lerp(new THREE.Color(diesel?0xe06040:0x2f6f8f),p);op=.2+.3*p}
+ else if(s===2){col.set(0xffc02e).lerp(new THREE.Color(0xc0392b),p);op=.75-.4*p}
+ else{col.set(diesel?0x333333:0x777777);op=diesel?.45:.35}
+ gasM.color.copy(col);gasM.opacity=op;pm.color.copy(col);
+ var fire=theta>=355&&theta<395;
+ spark.visible=!diesel&&fire;spray.visible=diesel&&fire;tip.visible=true;
+ for(var i=0;i<200;i++){var q=seed[i],j=s===2?.06:.02,an=q[0]+time*q[3];
+  var z=Math.sin(an)*q[1];
+  pos[i*3]=Math.cos(an)*q[1]+Math.sin(time*9+i)*j;
+  pos[i*3+1]=crown+((q[2]+time*.05*q[3]+10)%1)*h;
+  pos[i*3+2]=z;}
+ pg.attributes.position.needsUpdate=true;
+ var key=s+(diesel?4:0);
+ if(key!==shown){shown=key;$('name').textContent=names[s];$('desc').textContent=text[diesel?'diesel':'otto'][s];
+  [].forEach.call($('strokes').children,function(b,i){b.setAttribute('aria-pressed',i===s)})}
+ $('deg').textContent=Math.round(theta)+'°';$('ang').value=Math.floor(theta);
+}
+function setType(d){diesel=d;shown=-1;$('bOtto').setAttribute('aria-pressed',!d);$('bDiesel').setAttribute('aria-pressed',d);
+ plug.material.color.set(d?0xe8b23a:0xf2f2ee);$('ign').textContent=d?'Sus, la mijloc: injectorul.':'Sus, la mijloc: bujia.'}
+function setPlay(v){playing=v;$('play').textContent=v?'Pauză':'Pornește'}
+$('bOtto').onclick=function(){setType(false)};$('bDiesel').onclick=function(){setType(true)};
+$('play').onclick=function(){setPlay(!playing)};
+$('ang').oninput=function(){setPlay(false);theta=+this.value};
+[].forEach.call($('strokes').children,function(b,i){b.onclick=function(){setPlay(false);theta=i===2?368:i*180+90}});
+
+var rx=.12,ry=-.35,dist=10,ptr={},pinch=0;
+view.addEventListener('pointerdown',function(e){ptr[e.pointerId]=[e.clientX,e.clientY];view.setPointerCapture(e.pointerId)});
+view.addEventListener('pointermove',function(e){var o=ptr[e.pointerId];if(!o)return;var ids=Object.keys(ptr);
+ if(ids.length===1){ry+=(e.clientX-o[0])*.01;rx=Math.max(-.7,Math.min(.9,rx+(e.clientY-o[1])*.008))}
+ ptr[e.pointerId]=[e.clientX,e.clientY];
+ if(ids.length===2){var a=ptr[ids[0]],b=ptr[ids[1]],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pinch)zoom(pinch/d);pinch=d}});
+['pointerup','pointercancel'].forEach(function(n){view.addEventListener(n,function(e){delete ptr[e.pointerId];pinch=0})});
+function zoom(f){dist=Math.max(6,Math.min(18,dist*f))}
+view.addEventListener('wheel',function(e){e.preventDefault();zoom(e.deltaY>0?1.08:.93)},{passive:false});
+var W=0,H=0,last=0;
+function frame(t){var dt=Math.min((t-last)/1000||0,.05);last=t;
+ if(view.clientWidth!==W||view.clientHeight!==H){W=view.clientWidth;H=view.clientHeight;renderer.setSize(W,H);cam.aspect=W/H;cam.updateProjectionMatrix()}
+ if(playing){theta=(theta+dt*+$('speed').value)%720}
+ time+=playing?dt:0;update();
+ root.rotation.set(rx,ry,0);cam.position.set(0,0,dist*Math.max(1,.95/cam.aspect));
+ renderer.render(scene,cam);requestAnimationFrame(frame)}
+setType(false);setPlay(playing);requestAnimationFrame(frame);
+})();
+</script>
+
+</body></html>
